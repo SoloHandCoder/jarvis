@@ -1,0 +1,8 @@
+The model files in this folder (melspectrogram.onnx, embedding_model.onnx, hey_jarvis_v0.1.onnx)
+come from openWakeWord by David Scripka: https://github.com/dscripka/openWakeWord
+
+openWakeWord's pre-trained models are licensed under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0):
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+They are not covered by this project's MIT license.

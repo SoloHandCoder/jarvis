@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' mediastream: blob:" />
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><img class="logo" src="../assets/icon32.png" alt="" /><span id="brandName">JARVIS</span><span class="dot" id="dot"></span></div>
+    <div class="win-btns">
+      <button id="btnSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      </button>
+      <button id="btnMin" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="btnClose" title="Hide to tray" aria-label="Hide to tray"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <button class="orb-btn" id="orb" aria-label="Talk">
+        <canvas id="orbCanvas" width="560" height="560"></canvas>
+      </button>
+      <div class="state" id="stateText">Tap to talk</div>
+      <div class="hint" id="hint"></div>
+      <div class="chips" id="chips"></div>
+      <div class="status" id="status"></div>
+    </section>
+
+    <section class="log" id="log" aria-live="polite"></section>
+
+    <form class="ask" id="askForm" autocomplete="off">
+      <button type="button" class="mic" id="btnMic" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <input id="askInput" placeholder="Type a command or question…" />
+      <button type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    </form>
+  </main>
+
+  <!-- Settings drawer -->
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <h2>Settings</h2>
+      <button id="btnCloseSettings" aria-label="Close settings"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <form id="settingsForm" class="drawer-body">
+      <h3>Assistant</h3>
+      <label>Name <input name="assistantName" /></label>
+      <label>Call me <input name="userName" placeholder="sir" /></label>
+      <label>Push-to-talk hotkey
+        <input name="hotkey" id="hotkeyInput" readonly placeholder="Click, then press keys" />
+      </label>
+
+      <h3>AI provider</h3>
+      <label>Provider
+        <select name="provider" id="providerSelect">
+          <option value="ollama">Ollama (local)</option>
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openai">OpenAI</option>
+          <option value="groq">Groq</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="custom">Custom (OpenAI-compatible, e.g. LM Studio)</option>
+        </select>
+      </label>
+      <div id="providerFields"></div>
+      <label>Personality / system prompt
+        <textarea name="systemPrompt" rows="5"></textarea>
+        <small>{name} and {user} get replaced automatically.</small>
+      </label>
+
+      <h3>Wake word</h3>
+      <label class="check"><input type="checkbox" name="wakeWord" /> Listen for “Hey Jarvis”</label>
+      <label>Sensitivity <input type="range" name="wakeSensitivity" min="0" max="1" step="0.05" />
+        <small>Higher wakes up more easily but may trigger by accident. Detection runs on this PC; no audio leaves it.</small>
+      </label>
+
+      <h3>Voice</h3>
+      <label>Speech recognition model
+        <select name="sttModel">
+          <option value="Xenova/whisper-tiny.en">Whisper tiny (fastest, ~40 MB)</option>
+          <option value="Xenova/whisper-base.en">Whisper base (balanced, ~80 MB)</option>
+          <option value="Xenova/whisper-small.en">Whisper small (most accurate, ~250 MB)</option>
+          <option value="Xenova/whisper-base">Whisper base multilingual</option>
+        </select>
+      </label>
+      <label>Voice engine
+        <div class="row">
+          <select name="ttsEngine" id="ttsEngine">
+            <option value="kokoro">Natural (Kokoro, runs on this PC)</option>
+            <option value="system">Windows voices (robotic, instant)</option>
+            <option value="openai">OpenAI (online, needs API key)</option>
+            <option value="elevenlabs">ElevenLabs (online, most realistic)</option>
+          </select>
+          <button type="button" id="btnTestVoice" class="ghost">Test</button>
+        </div>
+      </label>
+      <div data-engine="kokoro">
+        <label>Natural voice <select name="kokoroVoice" id="kokoroVoice"><option value="bm_george">bm_george (British male)</option></select>
+          <small>bm_ = British male, bf_ = British female, am_/af_ = American. Downloads ~310 MB once.</small></label>
+      </div>
+      <div data-engine="system">
+        <label>Windows voice <select name="voice" id="voiceSelect"></select></label>
+      </div>
+      <div data-engine="openai">
+        <label>OpenAI API key (blank = use the one from AI provider) <input type="password" name="openaiTtsKey" /></label>
+        <label>Voice
+          <select name="openaiVoice">
+            <option>onyx</option><option>ash</option><option>ballad</option><option>echo</option><option>fable</option>
+            <option>sage</option><option>alloy</option><option>coral</option><option>nova</option><option>shimmer</option>
+          </select></label>
+      </div>
+      <div data-engine="elevenlabs">
+        <label>ElevenLabs API key <input type="password" name="elevenKey" /></label>
+        <label>Voice ID (blank = George) <input name="elevenVoice" placeholder="JBFqnCBsd6RMkjVDRZzb" /></label>
+      </div>
+      <label>Speed <input type="range" name="rate" min="0.6" max="1.8" step="0.05" /></label>
+      <label>Pitch <input type="range" name="pitch" min="0.5" max="1.5" step="0.05" /></label>
+      <label class="check"><input type="checkbox" name="speakResponses" /> Speak replies out loud</label>
+
+      <h3>Conversation</h3>
+      <label class="check"><input type="checkbox" name="smartActions" /> Smart actions: the AI can open apps, play music, set timers… from normal sentences</label>
+      <label class="check"><input type="checkbox" name="followUp" /> Follow-up mode: keep listening a few seconds after answering</label>
+      <label class="check"><input type="checkbox" name="bargeIn" /> Talk over it: say “Hey Jarvis” while it's speaking to interrupt</label>
+
+      <h3>Game mode</h3>
+      <p class="muted">“Game mode” switches to the fastest power plan and closes these apps; “normal mode” restores everything.</p>
+      <label>Apps to close (process names, one per line)
+        <textarea name="gameModeApps" rows="4" placeholder="OneDrive&#10;ms-teams"></textarea></label>
+
+      <label class="check"><input type="checkbox" name="autoGameMode" /> Turn game mode on automatically when a game starts</label>
+      <label class="check"><input type="checkbox" name="quietWhileGaming" /> Quiet mode in games: one-sentence answers</label>
+      <label class="check"><input type="checkbox" name="duckSpotify" /> Turn Spotify down while Jarvis talks in games</label>
+      <label>Mini orb (corner overlay)
+        <select name="miniOrb">
+          <option value="gaming">Only while gaming</option>
+          <option value="always">Whenever the main window is hidden</option>
+          <option value="off">Off</option>
+        </select>
+        <small>Shows over borderless/windowed games. Exclusive fullscreen hides all overlays.</small></label>
+      <label>Extra games to detect (process names, one per line)
+        <textarea name="gameExes" rows="3" placeholder="Empty = built-in list (Fortnite, Rocket League, Valorant, CS2, Roblox, ...)"></textarea></label>
+
+      <h3>Web &amp; vision</h3>
+      <label>Home city (for weather) <input name="homeCity" placeholder="e.g. Berlin" /></label>
+      <label>Temperature
+        <select name="tempUnit"><option value="celsius">Celsius</option><option value="fahrenheit">Fahrenheit</option></select></label>
+      <label>Brave Search API key (optional, better web answers) <input type="password" name="braveKey" />
+        <small>Free key at brave.com/search/api. Without it Jarvis uses Google News and Wikipedia.</small></label>
+      <label>Vision model for “look at my screen” <input name="visionModel" placeholder="qwen2.5vl:3b" />
+        <small>Runs in Ollama on this PC. Uses about 3 GB of graphics memory while answering, then unloads.</small></label>
+
+      <h3>Spotify</h3>
+      <p class="muted">Works with Spotify Free: Jarvis plays songs, artists, playlists and liked songs by controlling the Spotify app in the background (it restarts Spotify minimized once to do this). Connecting the Web API below is optional and only used with Premium.</p>
+      <p class="muted" id="spotifyStatus"></p>
+      <details class="help">
+        <summary>Optional: connect the Web API (Premium only)</summary>
+        <ol>
+          <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> and create an app (any name).</li>
+          <li>Add the Redirect URI <code>http://127.0.0.1:8971/callback</code> and tick “Web API”.</li>
+          <li>Copy the app's Client ID below and click Connect.</li>
+        </ol>
+      </details>
+      <label>Client ID
+        <div class="row"><input id="spotifyClientId" /><button type="button" class="ghost" id="btnSpotify">Connect</button></div></label>
+
+      <h3>Discord</h3>
+      <p class="muted">Say “mute me”, “unmute”, “deafen”, “leave the call” or “am I muted?”. Jarvis uses Discord's own keybinds, which work even while a game is in front, so it never tabs you out.</p>
+      <p class="muted" id="discordStatus"></p>
+      <details class="help">
+        <summary>One-time setup (1 minute)</summary>
+        <ol>
+          <li>In Discord: User Settings → Keybinds → Add a Keybind, and pick the action <b>Toggle Mute</b>.</li>
+          <li>Click the keybind's record box, then click <b>Send F13</b> below and switch back to Discord: Jarvis presses F13 for you after 3 seconds (F13–F15 aren't on your keyboard, and games ignore them).</li>
+          <li>Repeat with <b>Toggle Deafen</b> → F14 and <b>Disconnect from Voice Channel</b> → F15.</li>
+        </ol>
+      </details>
+      <div class="row keyrow">
+        <button type="button" class="ghost" data-sendkey="F13">Send F13 (mute)</button>
+        <button type="button" class="ghost" data-sendkey="F14">Send F14 (deafen)</button>
+        <button type="button" class="ghost" data-sendkey="F15">Send F15 (leave)</button>
+      </div>
+
+      <h3>Shortcuts</h3>
+      <p class="muted">Say “open &lt;phrase&gt;” to launch a folder, file, URL or program.</p>
+      <div id="aliases"></div>
+      <button type="button" class="ghost" id="btnAddAlias">+ Add shortcut</button>
+
+      <h3>Window</h3>
+      <label class="check"><input type="checkbox" name="alwaysOnTop" /> Always on top</label>
+      <label class="check"><input type="checkbox" name="startWithWindows" /> Start with Windows</label>
+
+      <div class="drawer-foot">
+        <span id="saveMsg" class="muted"></span>
+        <button type="button" class="ghost danger" id="btnQuit">Quit Jarvis</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>

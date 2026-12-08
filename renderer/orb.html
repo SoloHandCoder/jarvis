@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; }
+    canvas { width: 120px; height: 120px; display: block; }
+    #label { position: absolute; bottom: 2px; width: 100%; text-align: center; font: 600 9px "Segoe UI", sans-serif;
+      letter-spacing: .2em; color: rgba(190, 240, 255, .85); text-shadow: 0 0 6px rgba(0, 0, 0, .9); }
+  </style>
+</head>
+<body>
+  <canvas id="c" width="240" height="240"></canvas>
+  <div id="label"></div>
+  <script src="orb.js"></script>
+</body>
+</html>

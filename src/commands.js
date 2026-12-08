@@ -254,7 +254,7 @@ async function handle(raw, settings, ctx) {
   if ((m = t.match(/^(?:what s|what is|tell me) the (?:latest|newest) (?:news )?(?:on|about|with) (.+)$|^(?:latest|recent) news (?:on|about) (.+)$|^who won (.+)$/))) {
     return { webQuery: m[3] ? 'who won ' + m[3] : (m[1] || m[2]) + ' latest news' };
   }
-  if (/^(what s|what is) (on|happening on) (my|the) screen$|^(look at|read|check|describe) (my|the) screen\b|^what am i looking at$|^(explain|what does) (this|that) (error|message|mean|say)\b|^what does this (error|message) mean$/.test(t)) {
+  if (/^(what s|what is) (on|happening on) (my|the) screen$|^(look at|read|check|describe) (my|the) screen\b|^what am i looking at$|^(explain|what does) (this|that) (error|message|mean|say)\b|^what does this (error|message) mean$|^what (app|program|window|game|website|site|video|show|movie) (is this|is open|am i (using|in|on|playing|watching))\b|^what am i (watching|playing|doing)( right now)?$|^what s this (video|picture|image|game|app)$/.test(t)) {
     return { say: await screenAi.ask(raw, settings).catch((e) => "I couldn't look at the screen: " + e.message) };
   }
   if (/^remember (that |this )?./.test(t)) {

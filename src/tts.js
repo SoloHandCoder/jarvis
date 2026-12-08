@@ -17,6 +17,7 @@ function startWorker() {
   });
   worker.on('exit', () => {
     worker = null;
+    kokoroReady = false;
     for (const w of waiting.values()) w.reject(new Error('Voice engine stopped'));
     waiting.clear();
   });
@@ -35,15 +36,36 @@ function ask(payload, timeout = 600000) {
 
 let kokoroReady = false;
 let kokoroLoading = null;
+let idleTimer = null;
+let idleMinutes = 0;
+
+function setIdleUnload(minutes) {
+  idleMinutes = minutes || 0;
+  touch();
+}
+
+function touch() {
+  clearTimeout(idleTimer);
+  if (idleMinutes > 0 && worker) idleTimer = setTimeout(unload, idleMinutes * 60000);
+}
+
+// The voice runs in its own process, so ending that process gives all its memory back
+function unload() {
+  if (!worker || kokoroLoading) return;
+  worker.kill();
+  worker = null;
+  kokoroReady = false;
+}
+
 function preload(settings, status) {
   onStatus = status || onStatus;
-  if (settings.ttsEngine !== 'kokoro' || kokoroReady) return Promise.resolve();
+  if (settings.ttsEngine !== 'kokoro' || kokoroReady) { touch(); return Promise.resolve(); }
   if (kokoroLoading) return kokoroLoading;
-  onStatus('Loading natural voice… first run downloads it (~310 MB)');
+  const quiet = setTimeout(() => onStatus('Loading natural voice…'), 1500); // only mention it if it's slow (first download)
   kokoroLoading = ask({ type: 'load' })
-    .then(() => { kokoroReady = true; onStatus(''); })
+    .then(() => { kokoroReady = true; })
     .catch((e) => onStatus('Natural voice failed to load: ' + e.message))
-    .finally(() => { kokoroLoading = null; });
+    .finally(() => { clearTimeout(quiet); onStatus(''); kokoroLoading = null; touch(); });
   return kokoroLoading;
 }
 
@@ -55,7 +77,12 @@ async function kokoroVoices() {
 async function synth(settings, text) {
   const engine = settings.ttsEngine;
   if (engine === 'kokoro') {
-    if (!kokoroReady) { preload(settings); throw new Error('Natural voice still loading'); } // use the Windows voice meanwhile
+    if (!kokoroReady) {
+      // usually it's already loading since you started talking; wait a little before falling back
+      await Promise.race([preload(settings), new Promise((r) => setTimeout(r, 6000))]);
+      if (!kokoroReady) throw new Error('Natural voice still loading');
+    }
+    touch();
     const r = await ask({ type: 'speak', text, voice: settings.kokoroVoice, speed: settings.rate }, 120000);
     const buf = Buffer.from(r.pcm);
     const copy = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
@@ -89,4 +116,4 @@ async function synth(settings, text) {
 
 function cancel() { worker?.postMessage({ type: 'cancel', upTo: nextId - 1 }); }
 
-module.exports = { synth, preload, kokoroVoices, cancel };
+module.exports = { synth, preload, kokoroVoices, cancel, unload, setIdleUnload };

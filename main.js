@@ -211,6 +211,7 @@ function orbWindow() {
 
 function onUiState(state) {
   const s = settings.get();
+  if (state === 'listening') warmModels(); // load while you're still talking
   const wantOrb = s.miniOrb === 'always' || (s.miniOrb === 'gaming' && gamewatch.isGaming());
   const mainVisible = win && win.isVisible() && !win.isMinimized() && win.isFocused();
   if (wantOrb && !mainVisible && state !== 'idle') {
@@ -274,8 +275,9 @@ ipcMain.handle('settings:save', (_e, next) => {
   tray?.setToolTip(s.assistantName);
   const hotkeyOk = registerHotkey();
   llm.warmup(s);
-  if (s.sttModel !== prev.sttModel) stt.ensure(s.sttModel, (m) => send('status', m)).catch(() => {});
-  if (s.ttsEngine === 'kokoro') tts.preload(s, (m) => send('status', m));
+  applyMemorySaver(s);
+  if (s.sttModel !== prev.sttModel && !s.memorySaver) stt.ensure(s.sttModel, (m) => send('status', m)).catch(() => {});
+  if (s.ttsEngine === 'kokoro' && !s.memorySaver) tts.preload(s, (m) => send('status', m));
   return { settings: s, hotkeyOk };
 });
 ipcMain.handle('ollama:models', (_e, url) => llm.listOllamaModels(url));
@@ -334,15 +336,31 @@ app.whenReady().then(() => {
   createTray();
   registerHotkey();
   const s = settings.get();
-  llm.warmup(s);
-  commands.indexApps();
   spotify.init({ get: () => settings.get().spotify, save: (sp) => settings.save({ ...settings.get(), spotify: sp }) });
-  tts.preload(s, (m) => send('status', m));
-  startGameWatch();
-  checkForUpdates();
+  applyMemorySaver(s);
   wakeword.load().catch((e) => send('status', 'Wake word failed to load: ' + e.message));
-  stt.ensure(s.sttModel, (m) => send('status', m)).catch((e) => send('status', 'Speech model failed to load: ' + e.message));
+  // everything else waits until the window is up, so Jarvis appears right away
+  setTimeout(() => {
+    llm.warmup(s);
+    commands.indexApps();
+    startGameWatch();
+    checkForUpdates();
+    if (!s.memorySaver) warmModels();
+  }, 4000);
 });
+
+// With memory saver on, the speech and voice models load when you start talking and unload after 10 idle minutes
+function applyMemorySaver(s) {
+  const minutes = s.memorySaver ? 10 : 0;
+  stt.setIdleUnload(minutes);
+  tts.setIdleUnload(minutes);
+}
+
+function warmModels() {
+  const s = settings.get();
+  stt.ensure(s.sttModel, (msg) => send('status', msg)).catch((e) => send('status', 'Speech model failed to load: ' + e.message));
+  tts.preload(s, (msg) => send('status', msg));
+}
 
 app.on('second-instance', showWindow);
 app.on('before-quit', () => { quitting = true; });

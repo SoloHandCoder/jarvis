@@ -41,6 +41,7 @@
 - **Auto game mode:** when a game starts, Jarvis switches to the fastest power plan and closes background apps you choose. Everything is restored when the game closes.
 - **Quiet mode:** one-sentence answers while you play, and Spotify is turned down while Jarvis talks.
 - **Mini orb:** a small click-through overlay in the corner that shows when Jarvis is listening or speaking.
+- **Memory saver:** Jarvis starts at about 230 MB of RAM. The speech and voice models load while you're talking and unload after 10 minutes of quiet, so they don't sit in memory while you play.
 
 <p align="center"><img src="docs/screenshot-mini-orb.png" width="360" alt="Mini orb overlay" /></p>
 

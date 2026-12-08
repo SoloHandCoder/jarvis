@@ -22,6 +22,7 @@ const DEFAULTS = {
   elevenVoice: '',
   gameModeApps: ['OneDrive', 'ms-teams', 'Teams', 'PhoneExperienceHost', 'Widgets'],
   spotify: { clientId: '', refreshToken: '', accessToken: '', expiresAt: 0 },
+  memorySaver: true,
   autoGameMode: true,
   quietWhileGaming: true,
   duckSpotify: true,

@@ -40,6 +40,7 @@ const canvas = $('orbCanvas');
 const g = canvas.getContext('2d');
 let t0 = performance.now();
 function draw(now) {
+  if (document.hidden) { setTimeout(() => requestAnimationFrame(draw), 500); return; }
   const t = (now - t0) / 1000;
   const W = canvas.width, C = W / 2;
   g.clearRect(0, 0, W, W);

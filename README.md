@@ -88,9 +88,11 @@ F13–F15 aren't on normal keyboards. In Jarvis go to **Settings → Discord**, 
 
 | Say | Does |
 |---|---|
-| open spotify / open downloads / open youtube | Opens any Start-menu app, folder or website |
+| open spotify / open the game with the blocks / open the music app | Opens apps, also from a description |
+| open my newest screenshot / open the last thing I downloaded / open my mod folder | Finds and opens your own files and folders (programs ask before running) |
 | close discord | Closes an app |
-| play lofi beats / play Drake on Spotify / play my liked songs | Spotify |
+| play something by The Weeknd / play some chill music for gaming / play that song that goes "…" | The AI turns it into the right song, artist, album or playlist on Spotify |
+| play my liked songs (on shuffle) | Your Liked Songs, never a search |
 | skip the song / go back a song / pause / volume to 30 | Media and volume |
 | mute me / deafen / leave the call / am I muted? | Discord voice |
 | send a message to Alex on Discord saying gg | Discord message (asks you to confirm first) |

@@ -128,6 +128,44 @@ async function answerWithWeb(query, s) {
   }
 }
 
+const MUSIC_TOOLS = ['spotify_play', 'youtube'];
+
+// "play ..." -> the AI turns it into the best search (song, artist, album or playlist)
+async function playMusic(text, s, ctx) {
+  history.push({ role: 'user', content: text });
+  let said = '';
+  if (s.smartActions !== false) {
+    const calls = await llm.pickTool(s, text, MUSIC_TOOLS, llm.MUSIC_PROMPT);
+    if (calls.length) said = (await runTools(calls.slice(0, 1), s, ctx, text)).said;
+  }
+  if (!said) {
+    // AI unavailable or unsure: search for the words after "play"
+    const q = text.replace(/^[\s\S]*?\b(play|put on|queue up|blast|hear|listen to)\b\s*/i, '').replace(/\s*on (spotify|youtube)[.!?]*$/i, '').replace(/[.!?]+$/, '').trim();
+    if (/youtube/i.test(text) || !spotify.usable()) {
+      shell.openExternal('https://www.youtube.com/results?search_query=' + encodeURIComponent(q));
+      said = `Finding ${q} on YouTube.`;
+    } else {
+      said = await spotify.play(q, 'track');
+    }
+  }
+  history.push({ role: 'assistant', content: said });
+  send('assistant-full', said);
+}
+
+// "open ..." that isn't an exact app name: the AI decides between an app/site and the user's own files
+async function openWithAi(text, name, s, ctx) {
+  history.push({ role: 'user', content: text });
+  let said = '';
+  if (s.smartActions !== false) {
+    const prompt = `${llm.OPEN_PROMPT}\nApps installed on this PC (for open_app, use one of these names when it fits): ${commands.appNames().join(', ')}`;
+    const calls = await llm.pickTool(s, text, ['open_app', 'open_file'], prompt);
+    if (calls.length) said = (await runTools(calls.slice(0, 1), s, ctx, text)).said;
+  }
+  if (!said) said = await commands.openThing(name, s);
+  history.push({ role: 'assistant', content: said });
+  send('assistant-full', said, { listenAgain: /\?$/.test(said) });
+}
+
 async function processText(text, opts = {}) {
   const s = settings.get();
   send('user-text', text, opts);
@@ -142,6 +180,8 @@ async function processText(text, opts = {}) {
       history.push({ role: 'user', content: text });
       return answerWithWeb(result.webQuery, s);
     }
+    if (result?.musicQuery) return playMusic(text, s, ctx);
+    if (result?.openQuery) return openWithAi(text, result.name, s, ctx);
     if (result) {
       send('assistant-full', result.say || '✓', { listenAgain: !!result.listenAgain, silent: !result.say });
       return;
@@ -153,7 +193,12 @@ async function processText(text, opts = {}) {
   history.push({ role: 'user', content: text });
   history = history.slice(-16);
 
-  const routed = await llm.route(s, history);
+  let routed = await llm.route(s, history);
+  // music guessed by the general pass gets the focused music pass for a better search
+  if (routed?.some((c) => c.name === 'spotify_play')) {
+    const better = await llm.pickTool(s, text, MUSIC_TOOLS, llm.MUSIC_PROMPT);
+    if (better.length) routed = better;
+  }
   if (routed?.length) {
     const { said, webQuery } = await runTools(routed, s, ctx, text);
     if (webQuery) return answerWithWeb(webQuery, s);

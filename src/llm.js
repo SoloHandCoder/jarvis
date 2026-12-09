@@ -59,7 +59,7 @@ async function openaiCompatible(cfg, system, messages, onToken, signal, useTools
       model: cfg.model,
       stream: true,
       messages: [{ role: 'system', content: system }, ...messages],
-      ...(useTools ? { tools: tools.forOpenAI() } : {}),
+      ...(useTools ? { tools: tools.forOpenAI(useTools === true ? undefined : useTools) } : {}),
     }),
     signal,
   });
@@ -93,7 +93,7 @@ async function anthropic(cfg, system, messages, onToken, signal, useTools) {
     system,
     messages,
     output_config: { effort: 'low' }, // quick, chatty voice replies
-    ...(useTools ? { tools: tools.forAnthropic() } : {}),
+    ...(useTools ? { tools: tools.forAnthropic(useTools === true ? undefined : useTools) } : {}),
   };
   if (/^claude-(opus-5|fable-5|sonnet-5-5)/.test(cfg.model)) {
     params.betas = ['server-side-fallback-2026-07-01'];
@@ -123,7 +123,8 @@ function systemPrompt(settings) {
     .replaceAll('{name}', settings.assistantName)
     .replaceAll('{user}', settings.userName || 'the user') +
     ` Current date and time: ${new Date().toLocaleString('en-US')}.` + memory.forPrompt() +
-    (settings.gaming ? ' The user is in the middle of a game: answer in ONE short sentence.' : '');
+    (settings.gaming ? ' The user is in the middle of a game: answer in ONE short sentence.' : '') +
+    (settings.extraSystem ? ' ' + settings.extraSystem : '');
 }
 
 async function route(settings, messages) {
@@ -167,7 +168,7 @@ async function chat(settings, messages, onToken) {
   const p = settings.provider;
   const cfg = settings.providers[p];
   if (!cfg) throw new Error(`Unknown provider "${p}"`);
-  const useTools = !!settings.smartActions;
+  const useTools = settings.smartActions ? (settings.toolFilter || true) : false;
   if (p === 'ollama') return { text: await ollama(cfg, system, messages, onToken, signal), toolCalls: [] };
   if (p === 'anthropic') return anthropic(cfg, system, messages, onToken, signal, useTools);
   if (!cfg.apiKey && p !== 'custom') throw new Error(`No API key set for ${p}. Add one in Settings.`);
@@ -195,4 +196,62 @@ async function listOllamaModels(url) {
   }
 }
 
-module.exports = { chat, route, abort, warmup, listOllamaModels };
+const MUSIC_PROMPT = `You turn a music request into ONE tool call.
+Use spotify_play unless the user says YouTube or video (then use youtube).
+Write the query as the best search for Spotify, using what you know about music:
+- a described song becomes its real title and artist ("that song from Spider-Man" -> query "Sunflower Post Malone", kind "track")
+- lyrics become the song they are from ("I said ooh I'm blinded by the lights" -> query "Blinding Lights The Weeknd", kind "track")
+- "something by X", "some X", "X's music" -> query "X", kind "artist"
+- an album request -> kind "album", query "album name artist" (or the artist's latest album if they say new or latest)
+- a mood, genre or activity ("chill music for gaming", "workout music", "lofi") -> kind "playlist", query 2-4 words like "chill gaming" or "workout hits"
+- a plain song name -> kind "track", query the song name (add the artist if you know it)
+- the user's own liked songs, favorites, saved music or library -> kind "liked", query "liked"
+Fix obvious speech recognition mistakes in names. Always call a tool.`;
+
+const OPEN_PROMPT = `You turn a request to open something into ONE tool call.
+- open_app: installed programs and games, websites, and Windows places (settings, downloads, documents, desktop, pictures, task manager). Use the real name: "the game with the blocks" -> "Minecraft", "the chat app with servers" -> "Discord", "the music app" -> "Spotify", "my browser" -> "Chrome".
+- open_file: the user's OWN files and folders. query = the key words of the name, without "my", "the", "file" or "folder".
+  "my resume" -> query "resume", type "file"
+  "the minecraft mod folder" -> query "minecraft mod", type "folder"
+  "the last thing I downloaded" -> location "downloads", latest true
+  "my newest screenshot" -> query "screenshot", location "pictures", latest true
+  "the photos from the trip" -> query "trip", location "pictures"
+Fix obvious speech recognition mistakes. Always call a tool.`;
+
+// One focused tool call, used for music requests ("play ...") so the AI can interpret them
+async function pickTool(settings, text, only, instruction) {
+  const p = settings.provider;
+  if (p === 'ollama') {
+    const cfg = settings.providers.ollama;
+    try {
+      const res = await fetch(`${cfg.url.replace(/\/$/, '')}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: settings.actionModel || cfg.model,
+          stream: false,
+          keep_alive: '30m',
+          options: { temperature: 0 },
+          tools: tools.forOpenAI(only),
+          messages: [{ role: 'system', content: instruction }, { role: 'user', content: text }],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const j = await res.json();
+      return (j.message?.tool_calls || []).map((c) => ({
+        name: c.function?.name,
+        args: typeof c.function?.arguments === 'string' ? JSON.parse(c.function.arguments) : c.function?.arguments || {},
+      })).filter((c) => only.includes(c.name));
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const r = await chat({ ...settings, smartActions: true, toolFilter: only, extraSystem: instruction }, [{ role: 'user', content: text }], () => {});
+    return r.toolCalls.filter((c) => only.includes(c.name));
+  } catch {
+    return [];
+  }
+}
+
+module.exports = { chat, route, pickTool, MUSIC_PROMPT, OPEN_PROMPT, abort, warmup, listOllamaModels };

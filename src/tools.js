@@ -3,6 +3,13 @@ const str = (description) => ({ type: 'string', description });
 
 const TOOLS = [
   ['open_app', 'Open an app, game, website or folder on the PC (e.g. spotify, discord, minecraft, youtube, downloads).', obj({ name: str('What to open') }, ['name'])],
+  ['open_file', 'Open one of the user\'s own files or folders (documents, downloads, pictures, projects).',
+    obj({
+      query: str('Words from the file or folder name, e.g. "resume", "minecraft mod", "screenshots"'),
+      location: { type: 'string', enum: ['anywhere', 'desktop', 'documents', 'downloads', 'pictures', 'videos', 'music'] },
+      type: { type: 'string', enum: ['any', 'file', 'folder'] },
+      latest: { type: 'boolean', description: 'true for "the last/newest/most recent" item in the location' },
+    })],
   ['close_app', 'Close a running app.', obj({ name: str('App to close') }, ['name'])],
   ['set_volume', 'Change the system volume. Use level for an exact percentage; change=down when it is too loud, change=up when too quiet, change=mute.',
     obj({ level: { type: 'number', description: '0-100' }, change: { type: 'string', enum: ['up', 'down', 'mute'] } })],
@@ -28,8 +35,9 @@ const TOOLS = [
   ['spotify_like_current', 'Save the song that is playing right now to liked songs ("I love this song").', obj({})],
 ];
 
-const forOpenAI = () => TOOLS.map(([name, description, parameters]) => ({ type: 'function', function: { name, description, parameters } }));
-const forAnthropic = () => TOOLS.map(([name, description, input_schema]) => ({ name, description, input_schema, eager_input_streaming: true }));
+const pick = (only) => (only ? TOOLS.filter((t) => only.includes(t[0])) : TOOLS);
+const forOpenAI = (only) => pick(only).map(([name, description, parameters]) => ({ type: 'function', function: { name, description, parameters } }));
+const forAnthropic = (only) => pick(only).map(([name, description, input_schema]) => ({ name, description, input_schema, eager_input_streaming: true }));
 
 function validate(name, args, said = '') {
   const t = TOOLS.find((x) => x[0] === name);
@@ -42,6 +50,11 @@ function validate(name, args, said = '') {
     else if (/\bdeafen\b/.test(s)) args.action = 'deafen';
     else if (/\b(can ?n?o?'?t|cannot) hear (my friends|them|anyone|anything|people|the call)\b/.test(s)) args.action = back ? 'undeafen' : 'status';
     else if (/\b(mic|microphone|hear me)\b/.test(s) && /^(deafen|undeafen|mute|unmute)$/.test(args.action)) args.action = back && !/\bcan\b/.test(s) ? 'unmute' : 'mute';
+  }
+  // "play my liked songs" must never turn into a search for those words
+  if (name === 'spotify_play' && /\b(liked|favou?rite|saved) (songs|music|tracks|playlist)\b|\bmy (favou?rites|likes|library|liked)\b|\bsongs i (like|love|liked|saved)\b/.test(s)) {
+    args.kind = 'liked';
+    args.query = args.query || 'liked';
   }
   if (name === 'media_control') {
     if (/\b(skip|next)\b/.test(s)) args.action = 'next';

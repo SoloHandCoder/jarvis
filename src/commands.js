@@ -6,6 +6,7 @@ const path = require('path');
 const gamemode = require('./gamemode');
 const spotify = require('./spotify');
 const discord = require('./discord');
+const files = require('./files');
 const memory = require('./memory');
 const web = require('./web');
 const screenAi = require('./screen');
@@ -85,6 +86,69 @@ function launch(target) {
   exec(`start "" "${target}"`, { windowsHide: true });
 }
 
+// How people describe apps -> which installed app that usually means (first installed match wins)
+const APP_HINTS = [
+  [/\broblox studio\b|\bmake roblox games\b/, /roblox studio/i],
+  [/\broblox\b|\bbuilding game with friends\b/, /^roblox( player)?$/i],
+  [/\bblocks?\b|\bcubes?\b|\bmine ?craft\b|\bcrafting game\b/, /^minecraft launcher$|^minecraft/i],
+  [/\bbrowser\b|\binternet\b|\bsurf the web\b/, /^(google chrome|chrome|microsoft edge|firefox|opera gx|opera|brave|vivaldi)$/i],
+  [/\bmusic\b|\bsongs?\b/, /^spotify$|apple music/i],
+  [/\bchat app\b|\bservers?\b|\bvoice ?chat\b|\btalk to my friends\b|\bcall my friends\b/, /^discord/i],
+  [/\bcode\b|\bcoding\b|\bprogramming\b|\bcode editor\b|\bide\b/, /visual studio code|^cursor$|intellij|pycharm|webstorm|^visual studio/i],
+  [/\b3d\b|\bmodell?ing\b|\bsculpt/, /^blender/i],
+  [/\bepic\b|\bfortnite launcher\b/, /epic games launcher/i],
+  [/\bsteam\b|\bgame library\b/, /^steam$/i],
+  [/\bgame engine\b|\bunity\b/, /unity hub|^unity/i],
+  [/\bnotes?\b/, /obsidian|onenote|^notepad$/i],
+  [/\be ?mail\b|\binbox\b/, /outlook|^mail$|thunderbird/i],
+  [/\brecord(ing)?\b|\bscreen recorder\b|\bstreaming software\b/, /obs studio|^obs/i],
+  [/\bvideo edit/, /davinci|capcut|premiere|clipchamp|shotcut/i],
+  [/\bphoto edit|\bimage edit|\bdraw(ing)?\b/, /photoshop|gimp|paint\.net|krita|^paint$/i],
+  [/\bterminal\b|\bcommand line\b/, /^terminal$|windows terminal|^powershell$/i],
+  [/\bcalculator\b/, /^calculator$/i],
+];
+
+function appFromDescription(desc) {
+  const d = norm(desc);
+  for (const [re, appRe] of APP_HINTS) {
+    if (!re.test(d)) continue;
+    const a = apps.find((x) => appRe.test(x.Name));
+    if (a) return a;
+  }
+  return null;
+}
+
+// Only opens on a confident match (exact shortcut, place, site or app name); otherwise returns null
+async function openExact(name, settings, appOnly = false) {
+  const q = norm(name);
+  const alias = (settings.aliases || []).find((a) => score(q, a.phrase) >= 85);
+  if (alias) { launch(alias.target); return `Opening ${alias.phrase}.`; }
+  if (PLACES[q] && !appOnly) { launch(PLACES[q]); return `Opening ${name}.`; }
+  if (SITES[q] && !appOnly) { shell.openExternal(SITES[q]); return `Opening ${name}.`; }
+  // "the minecraft mod folder" is a folder, not the game: let the AI search the user's files
+  if (/\b(folder|folders|file|files|document|documents|pictures?|photos?|screenshots?|videos?|download|downloads|project)\b/.test(q)) return null;
+  if (!apps.length) await indexApps();
+  const app = apps.find((a) => score(q, a.Name) >= 85) || appFromDescription(q);
+  if (app) { exec(`explorer.exe "shell:AppsFolder\\${app.AppID}"`, { windowsHide: true }); return `Opening ${app.Name}.`; }
+  return null;
+}
+
+async function openFile(args) {
+  let hits = await files.find(args);
+  // the AI sometimes guesses the wrong folder: look everywhere before giving up
+  if (!hits.length && args.location && args.location !== 'anywhere' && args.query) hits = await files.find({ ...args, location: 'anywhere' });
+  const hit = hits[0];
+  const what = args.latest ? `the newest item in ${args.location || 'your folders'}` : args.query;
+  if (!hit) return `I couldn't find ${what}.`;
+  const label = path.basename(hit.path);
+  if (!hit.isDir && files.isRunnable(hit.path)) {
+    pendingConfirm = { action: () => { shell.openPath(hit.path); return `Running ${label}.`; }, label: null, until: Date.now() + 20000 };
+    return `${label} is a program. Should I run it?`;
+  }
+  const err = await shell.openPath(hit.path);
+  return err ? `Windows couldn't open ${label}: ${err}` : `Opening ${label}.`;
+}
+
 async function openThing(name, settings) {
   const q = norm(name);
   const alias = best(q, settings.aliases || [], (a) => a.phrase);
@@ -92,7 +156,7 @@ async function openThing(name, settings) {
   if (PLACES[q]) { launch(PLACES[q]); return `Opening ${name}.`; }
   if (SITES[q]) { shell.openExternal(SITES[q]); return `Opening ${name}.`; }
   if (!apps.length) await indexApps();
-  const app = best(q, apps, (a) => a.Name);
+  const app = apps.find((a) => score(q, a.Name) >= 85) || appFromDescription(q) || best(q, apps, (a) => a.Name);
   if (app) { exec(`explorer.exe "shell:AppsFolder\\${app.AppID}"`, { windowsHide: true }); return `Opening ${app.Name}.`; }
   const site = best(q, Object.keys(SITES), (k) => k);
   if (site) { shell.openExternal(SITES[site]); return `Opening ${site}.`; }
@@ -133,6 +197,9 @@ const DC_UNDEAFEN = /^undeafen( me| myself|( on| in)? discord)?$/;
 const DC_LEAVE = /^(leave|exit|quit|end|drop|hang up)( the| this| my)?( discord)? (call|vc|voice|voice chat|voice channel|channel)( on discord)?$|^disconnect( me)?( from( the)? (call|vc|voice|voice chat|voice channel|discord))?$|^hang up$/;
 const DC_STATUS = /^(am i (muted|deafened|in a call)( on discord)?|discord status|what s my discord status|are you sure i m (muted|unmuted))$/;
 
+// "play my liked songs", "shuffle my favorites", "songs I like", "my library"
+const LIKED = /\b(liked|favou?rite|saved) (songs|music|tracks|playlist)\b|\bmy (favou?rites|likes|library|liked)\b|\bsongs i (like|love|liked|saved)\b/;
+const PLAY_VERB = /^(play|put on|start|shuffle|resume|queue up|listen to|blast)\b|^(i (wanna|want to|would like to)|let me|let s|lets) (hear|listen to)\b/;
 const MEDIA_NEXT = /^(skip|next)( (the|this|that))?( (song|track|one|it|tune))?$|^(play |go to )?(the )?next( (song|track|one))?$|^skip (it|this one|ahead)$|^(i don t like this|i hate this)( song)?$/;
 const MEDIA_PREV = /^(previous|last|go back|back)( (a|one|to the))?( (previous|last))?( (song|track|one))( again)?$|^(play |go to )?(the )?(previous|last) (song|track|one)( again)?$|^go back$|^(previous|back)$/;
 
@@ -218,6 +285,7 @@ const actions = {
   web_answer: ({ query }) => ({ webQuery: String(query || '') }),
   look_at_screen: ({ question }, s) => screenAi.ask(String(question || ''), s).catch((e) => "I couldn't look at the screen: " + e.message),
   discord_message: ({ to, message }) => confirmDiscordMessage(String(to || ''), String(message || '')).say,
+  open_file: (args) => openFile({ query: String(args.query || ''), location: args.location, type: args.type, latest: !!args.latest }),
   remember: ({ fact }) => (memory.add(String(fact || '')) ? "Got it, I'll remember that." : 'What should I remember?'),
   discord: ({ action }, s) => ({ mute: discord.mute, unmute: discord.unmute, deafen: discord.deafen, undeafen: discord.undeafen,
     leave_call: discord.leave, status: () => discord.status() }[action] || discord.status)(s),
@@ -282,16 +350,15 @@ async function handle(raw, settings, ctx) {
   if (DC_LEAVE.test(t)) return { say: await discord.leave(settings) };
   if (DC_STATUS.test(t)) return { say: await discord.status() };
   if (/^(mute|unmute)$/.test(t) && (await discord.inCall())) return { say: await (t === 'mute' ? discord.mute(settings) : discord.unmute(settings)) };
-  if (/^(play )?(my )?(liked|favou?rite|saved) (songs|music|tracks)( on spotify)?$/.test(t) ||
+  if ((LIKED.test(t) && (PLAY_VERB.test(t) || /^(my )?(liked|favou?rite|saved) (songs|music|tracks)( on spotify)?$/.test(t))) ||
       /^(i (wanna|want to|would like to)|let s|lets) (listen to|hear) (some )?(music|songs|tunes)$|^(play|put on) (some )?(music|tunes)$/.test(t)) {
-    return { say: await spotify.play('', 'liked') };
+    const said = await spotify.play('', 'liked');
+    if (/\bshuffle|shuffled|random\b/.test(t)) await spotify.shuffle(true);
+    return { say: said };
   }
   if (/\b(it s|its|that s|thats|this is) (way |much |a bit |too )?(too )?loud\b/.test(t)) { await pressKey(KEY.volDown, 8); return { say: '' }; }
   if (/\b(it s|its|that s|thats) (way |much |a bit |too )?(too )?quiet\b|\bi can t hear\b/.test(t)) { await pressKey(KEY.volUp, 8); return { say: '' }; }
-  if ((m = t.match(/^play (?:the )?(?:(song|track|artist|playlist|album) )?(.+?) on spotify$/)) ||
-      (m = t.match(/^spotify play (?:the )?(?:(song|track|artist|playlist|album) )?(.+)$/))) {
-    return { say: await spotify.play(m[2], m[1] === 'song' ? 'track' : m[1] || 'track') };
-  }
+  if (/ on spotify$|^spotify play /.test(t)) return { musicQuery: raw };
   if (/^(what s|what is|whats) (this|playing|this song|the song|that song)( called)?$|^what song is (this|playing)$|^who (sings|is singing) this$/.test(t)) {
     return { say: await spotify.nowPlaying() };
   }
@@ -299,8 +366,11 @@ async function handle(raw, settings, ctx) {
     return { say: await spotify.likeCurrent() };
   }
   if ((m = t.match(/^(?:turn )?shuffle (on|off)$|^(?:turn )?(on|off) shuffle$/))) return { say: await spotify.shuffle((m[1] || m[2]) === 'on') };
-  if ((m = t.match(/^(?:open|launch|start|run|load up|fire up|boot up) (?:up )?(?:the |my )?(.+?)(?: app| application| program| website| site)?$/))) {
-    return { say: await openThing(m[1], settings) };
+  if ((m = t.match(/^(?:open|launch|start|run|load up|fire up|boot up|show me) (?:up )?(?:the |my )?(.+?)(?: app| application| program| website| site)?$/)) &&
+      !/^(a )?(timer|reminder|countdown)\b/.test(m[1])) {
+    // exact names open instantly; anything else ("the game with the blocks", "my mod folder") goes to the AI
+    const exact = await openExact(m[1], settings, / (app|application|program)$/.test(t));
+    return exact ? { say: exact } : { openQuery: raw, name: m[1] };
   }
   if ((m = t.match(/^(?:close|quit|exit|kill|shut down) (?:the |my )?(.+?)(?: app| application| program| window)?$/)) && !/^(the )?(computer|pc|laptop)$/.test(m[1])) {
     return { say: await closeThing(m[1]) };
@@ -324,10 +394,9 @@ async function handle(raw, settings, ctx) {
   if (MEDIA_NEXT.test(t)) { await pressKey(KEY.next); return { say: '' }; }
   if (MEDIA_PREV.test(t)) { await pressKey(KEY.prev); return { say: '' }; }
   if (/^(pause|resume|play)( the)?( music| song| video| media)?$|^stop( the)? (music|song|video|media)$/.test(t)) { await pressKey(KEY.playPause); return { say: '' }; }
-  if ((m = t.match(/^play (?:the )?(?:(song|track|artist|playlist|album) )?(.+)$/))) {
-    if (spotify.usable()) return { say: await spotify.play(m[2], m[1] === 'song' ? 'track' : m[1] || 'track') };
-    shell.openExternal('https://www.youtube.com/results?search_query=' + encodeURIComponent(m[2]));
-    return { say: `Finding ${m[2]} on YouTube.` };
+  // music requests go to the AI so it can turn descriptions, lyrics and moods into a real search
+  if (/^(play|put on|queue up|blast) .|^(i (wanna|want to|would like to)|let me|let s|lets) (hear|listen to) .|^listen to ./.test(t)) {
+    return { musicQuery: raw };
   }
   if (/\bwhat(?:s| is)? (?:the )?time\b|^time$|what time is it/.test(t)) {
     return { say: `It's ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.` };
@@ -379,4 +448,7 @@ async function handle(raw, settings, ctx) {
   return null; // let the AI handle it
 }
 
-module.exports = { handle, indexApps, actions };
+// installed app names, so the AI can map "the game with the blocks" to a real app
+const appNames = () => apps.map((a) => a.Name).filter((n) => n.length < 40 && !/setup|update|install|repair|license|manual|documentation|website|support/i.test(n));
+
+module.exports = { handle, indexApps, actions, LIKED, openThing, appNames };

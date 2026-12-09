@@ -75,6 +75,23 @@
         <small>Higher wakes up more easily but may trigger by accident. Detection runs on this PC; no audio leaves it.</small>
       </label>
 
+      <h3>Microphone &amp; speakers</h3>
+      <label>Microphone
+        <select name="micId" id="micSelect"><option value="">Windows default</option></select>
+        <div class="meter" aria-label="Microphone level"><div id="micMeterBar" class="mic-meter-bar"></div></div>
+        <small>Talk now: the bar should move. Picking a mic switches to it right away so you can check it.</small>
+      </label>
+      <label>Mic sensitivity <input type="range" name="micSensitivity" min="0" max="1" step="0.05" />
+        <small>Raise it if Jarvis misses quiet speech, lower it if background noise keeps it listening.</small></label>
+      <label>Pause before Jarvis answers <input type="range" name="endSilenceMs" min="600" max="2500" step="100" />
+        <small>How long you have to stop talking before Jarvis treats the sentence as finished.</small></label>
+      <label class="check"><input type="checkbox" name="noiseSuppression" /> Noise suppression (fans, keyboard, background)</label>
+      <label class="check"><input type="checkbox" name="echoCancellation" /> Echo cancellation (helps with speakers instead of a headset)</label>
+      <label class="check"><input type="checkbox" name="autoGainControl" /> Automatic mic volume</label>
+      <label>Jarvis speaks through
+        <select name="speakerId" id="speakerSelect"><option value="">Windows default</option></select></label>
+      <label>Jarvis voice volume <input type="range" name="voiceVolume" min="0.1" max="1.5" step="0.05" /></label>
+
       <h3>Voice</h3>
       <label>Speech recognition model
         <select name="sttModel">
@@ -187,6 +204,10 @@
       <button type="button" class="ghost" id="btnAddAlias">+ Add shortcut</button>
 
       <h3>Window</h3>
+      <label class="check"><input type="checkbox" name="wakeChime" /> Play a chime when Jarvis hears “Hey Jarvis”</label>
+      <label class="check"><input type="checkbox" name="popOnWake" /> Show the window when Jarvis hears you (never during games)</label>
+      <label class="check"><input type="checkbox" name="startHidden" /> Start hidden in the tray</label>
+      <button type="button" class="ghost" id="btnRunSetup">Run setup again</button>
       <label class="check"><input type="checkbox" name="memorySaver" /> Memory saver: load speech and voice models when you talk, unload after 10 idle minutes</label>
       <label class="check"><input type="checkbox" name="alwaysOnTop" /> Always on top</label>
       <label class="check"><input type="checkbox" name="startWithWindows" /> Start with Windows</label>
@@ -199,6 +220,82 @@
     </form>
   </aside>
 
+  <!-- First-run setup -->
+  <section class="setup" id="setup" aria-hidden="true">
+    <div class="setup-head">
+      <img src="../assets/icon256.png" alt="" />
+      <div>
+        <h2>Set up Jarvis</h2>
+        <div class="dots" id="setupDots"></div>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="ai">
+      <h3>1 · Local AI</h3>
+      <p>Jarvis thinks with a free AI model that runs on your PC through <a href="https://ollama.com" target="_blank">Ollama</a>. <b>qwen2.5:3b</b> is a good balance of smart and light (about 2 GB). You can type any other Ollama model.</p>
+      <label>AI model <input id="setupAiModel" list="setupModels" /></label>
+      <datalist id="setupModels"></datalist>
+      <div class="setup-result" id="setupAiResult"></div>
+      <div class="progress hidden" id="setupAiProgress"><div></div></div>
+      <div class="setup-actions">
+        <button type="button" class="ghost" id="setupAiSkip">Skip for now</button>
+        <button type="button" class="ghost" id="setupAiTest">Test</button>
+        <button type="button" class="primary" id="setupAiNext" disabled>Continue</button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="vision">
+      <h3>2 · Screen vision <span class="tag">optional</span></h3>
+      <p>Lets you ask “what's on my screen?” or “explain this error”. Uses a vision model (about 3 GB download) that only loads while answering.</p>
+      <label>Vision model <input id="setupVisionModel" list="setupModels" /></label>
+      <div class="setup-result" id="setupVisionResult"></div>
+      <div class="progress hidden" id="setupVisionProgress"><div></div></div>
+      <div class="setup-actions">
+        <button type="button" class="ghost" id="setupVisionSkip">Skip</button>
+        <button type="button" class="ghost" id="setupVisionTest">Test</button>
+        <button type="button" class="primary" id="setupVisionNext" disabled>Continue</button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="speech">
+      <h3>3 · Speech &amp; voice</h3>
+      <p>These download in the background while you do the other steps (about 400 MB, once). After that they work offline.</p>
+      <label>Speech recognition <div class="progress" id="setupSpeechProgress"><div></div></div><small id="setupSpeechText">Starting…</small></label>
+      <label>Natural voice <div class="progress" id="setupVoiceProgress"><div></div></div><small id="setupVoiceText">Starting…</small></label>
+      <div class="setup-actions">
+        <span></span>
+        <button type="button" class="primary" id="setupSpeechNext" disabled>Continue</button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="mic">
+      <h3>4 · Microphone</h3>
+      <p>Pick the mic Jarvis should listen to and say something: the bar should move.</p>
+      <label>Microphone <select id="setupMic"></select>
+        <div class="meter"><div class="mic-meter-bar"></div></div></label>
+      <div class="setup-actions">
+        <span></span>
+        <button type="button" class="primary" id="setupMicNext">Continue</button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="done">
+      <h3>All set</h3>
+      <p>Say <b>“Hey Jarvis”</b> or press <b id="setupHotkey">Ctrl+Alt+J</b> any time, then ask anything:</p>
+      <ul class="examples">
+        <li>“What's the weather tomorrow?”</li>
+        <li>“Play my liked songs on Spotify”</li>
+        <li>“Remember that my server IP is in the pinned message”</li>
+      </ul>
+      <p class="muted">Everything here can be changed later in Settings.</p>
+      <div class="setup-actions">
+        <span></span>
+        <button type="button" class="primary" id="setupFinish">Start using Jarvis</button>
+      </div>
+    </div>
+  </section>
+
   <script src="app.js"></script>
+  <script src="setup.js"></script>
 </body>
 </html>

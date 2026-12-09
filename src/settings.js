@@ -22,7 +22,19 @@ const DEFAULTS = {
   elevenVoice: '',
   gameModeApps: ['OneDrive', 'ms-teams', 'Teams', 'PhoneExperienceHost', 'Widgets'],
   spotify: { clientId: '', refreshToken: '', accessToken: '', expiresAt: 0 },
+  setupDone: false,
   memorySaver: true,
+  micId: '',
+  speakerId: '',
+  micSensitivity: 0.5,
+  endSilenceMs: 1100,
+  noiseSuppression: true,
+  echoCancellation: true,
+  autoGainControl: true,
+  voiceVolume: 1,
+  wakeChime: true,
+  popOnWake: true,
+  startHidden: false,
   autoGameMode: true,
   quietWhileGaming: true,
   duckSpotify: true,
@@ -39,7 +51,7 @@ const DEFAULTS = {
   sttModel: 'Xenova/whisper-base.en',
   provider: 'ollama',
   providers: {
-    ollama: { url: 'http://127.0.0.1:11434', model: 'qwen2.5:1.5b' },
+    ollama: { url: 'http://127.0.0.1:11434', model: 'qwen2.5:3b' },
     anthropic: { apiKey: '', model: 'claude-opus-5-5' },
     openai: { apiKey: '', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
     groq: { apiKey: '', model: 'llama-3.3-70b-versatile', baseUrl: 'https://api.groq.com/openai/v1' },
@@ -74,7 +86,9 @@ let current = null;
 
 function load() {
   try {
-    current = merge(DEFAULTS, JSON.parse(fs.readFileSync(file(), 'utf8')));
+    const saved = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    if (!('setupDone' in saved)) saved.setupDone = true; // set up before the setup screen existed
+    current = merge(DEFAULTS, saved);
   } catch {
     current = merge(DEFAULTS, {});
   }

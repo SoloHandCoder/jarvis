@@ -1,5 +1,7 @@
 const { app, BrowserWindow, ipcMain, globalShortcut, Tray, Menu, nativeImage, session, shell, screen } = require('electron');
 const path = require('path');
+// for automated tests: a separate profile and a window that renders off-screen
+if (process.env.JARVIS_PROFILE_DIR) app.setPath('userData', process.env.JARVIS_PROFILE_DIR);
 const settings = require('./src/settings');
 const stt = require('./src/stt');
 const llm = require('./src/llm');
@@ -10,8 +12,11 @@ const tts = require('./src/tts');
 const spotify = require('./src/spotify');
 const discord = require('./src/discord');
 const web = require('./src/web');
+const setup = require('./src/setup');
 const gamewatch = require('./src/gamewatch');
 const gamemode = require('./src/gamemode');
+
+const OFFSCREEN = process.env.JARVIS_OFFSCREEN === '1';
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -33,6 +38,7 @@ function createWindow() {
     transparent: false,
     backgroundColor: '#05080f',
     alwaysOnTop: s.alwaysOnTop,
+    show: !s.startHidden && !OFFSCREEN,
     icon: path.join(__dirname, 'assets', 'icon.ico'),
     title: s.assistantName,
     webPreferences: {
@@ -40,6 +46,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      offscreen: OFFSCREEN,
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -51,7 +58,7 @@ function createWindow() {
 }
 
 function showWindow() {
-  if (!win) return;
+  if (!win || OFFSCREEN) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -265,6 +272,46 @@ function startGameWatch() {
   });
 }
 
+function progressTracker(step) {
+  const files = {};
+  return (p) => {
+    if (!p || p.status !== 'progress' || !p.total) return;
+    files[p.file] = { loaded: p.loaded, total: p.total };
+    const all = Object.values(files);
+    const pct = Math.round(all.reduce((s, f) => s + f.loaded, 0) / all.reduce((s, f) => s + f.total, 0) * 100);
+    send('setup-progress', { step, pct, text: 'Downloading…' });
+  };
+}
+
+let speechJob = null;
+function prepareSpeech() {
+  if (speechJob) return speechJob;
+  const s = settings.get();
+  tts.setProgressHandler(progressTracker('voice'));
+  const whisper = stt.ensure(s.sttModel, () => {}, progressTracker('speech'))
+    .then(() => send('setup-progress', { step: 'speech', pct: 100, done: true }))
+    .catch((e) => send('setup-progress', { step: 'speech', error: e.message }));
+  const voice = (s.ttsEngine === 'kokoro' ? tts.preload({ ...s, ttsEngine: 'kokoro' }, () => {}) : Promise.resolve())
+    .then(() => send('setup-progress', tts.isReady() || s.ttsEngine !== 'kokoro' ? { step: 'voice', pct: 100, done: true } : { step: 'voice', error: 'The voice model could not be loaded.' }));
+  speechJob = Promise.all([whisper, voice]).finally(() => { speechJob = null; tts.setProgressHandler(null); });
+  return speechJob;
+}
+
+const setupProgress = (step) => (p) => send('setup-progress', { step, ...p });
+ipcMain.handle('setup:status', () => setup.ollamaStatus(settings.get().providers.ollama.url));
+ipcMain.handle('setup:startOllama', () => setup.startOllama(settings.get().providers.ollama.url));
+ipcMain.handle('setup:testChat', (_e, model) => setup.testChat(settings.get().providers.ollama.url, model, setupProgress('ai')));
+ipcMain.handle('setup:testVision', (_e, model) => setup.testVision(settings.get().providers.ollama.url, model, setupProgress('vision')));
+ipcMain.on('setup:prepareSpeech', () => { prepareSpeech(); });
+ipcMain.handle('setup:finish', (_e, picks) => {
+  const s = settings.get();
+  const next = { ...s, setupDone: true, provider: picks.aiModel ? 'ollama' : s.provider, visionModel: picks.visionModel || s.visionModel, micId: picks.micId ?? s.micId };
+  if (picks.aiModel) next.providers = { ...s.providers, ollama: { ...s.providers.ollama, model: picks.aiModel } };
+  const saved = settings.save(next);
+  llm.warmup(saved);
+  return saved;
+});
+
 ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:save', (_e, next) => {
   const prev = settings.get();
@@ -318,7 +365,7 @@ ipcMain.on('wake:feed', async (_e, buf, seq, whileSpeaking) => {
   if (whileSpeaking) threshold = Math.max(threshold, 0.8); // stricter while Jarvis talks, so its own voice can't trigger it
   if (score >= threshold && Date.now() - lastWake > 2500) {
     lastWake = Date.now();
-    if (!win.isVisible() || win.isMinimized()) win.showInactive();
+    if (s.popOnWake && !gamewatch.isGaming() && (!win.isVisible() || win.isMinimized())) win.showInactive();
     send('wake', seq);
     wakeword.reset();
   }
@@ -333,8 +380,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
   createWindow();
-  createTray();
-  registerHotkey();
+  if (!OFFSCREEN) {
+    createTray();
+    registerHotkey();
+  }
   const s = settings.get();
   spotify.init({ get: () => settings.get().spotify, save: (sp) => settings.save({ ...settings.get(), spotify: sp }) });
   applyMemorySaver(s);

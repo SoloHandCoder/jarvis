@@ -132,11 +132,33 @@ let rec = null;        // current recording
 let seq = 0;           // frame counter, used to line up wake detections with audio
 const recent = [];     // last few frames: [{ seq, data }]
 
+function micConstraints(withDevice = true) {
+  const c = {
+    channelCount: 1,
+    echoCancellation: settings?.echoCancellation !== false,
+    noiseSuppression: settings?.noiseSuppression !== false,
+    autoGainControl: settings?.autoGainControl !== false,
+  };
+  const id = previewMicId ?? settings?.micId;
+  if (withDevice && id) c.deviceId = { exact: id };
+  return c;
+}
+
+async function getMicStream() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: micConstraints(true) });
+  } catch (e) {
+    if (!(previewMicId ?? settings?.micId)) throw e;
+    // the chosen mic is unplugged: use the default one for now
+    setStatus('Selected microphone not found, using the default one.');
+    setTimeout(() => setStatus(''), 4000);
+    return navigator.mediaDevices.getUserMedia({ audio: micConstraints(false) });
+  }
+}
+
 async function openMic() {
   if (mic) return mic;
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
+  const stream = await getMicStream();
   const ctx = new AudioContext({ sampleRate: 16000 });
   const src = ctx.createMediaStreamSource(stream);
   const proc = ctx.createScriptProcessor(2048, 1, 1);
@@ -157,18 +179,43 @@ function closeMic() {
 }
 
 const wakeEnabled = () => !!settings?.wakeWord;
+const settingsOpen = () => $('drawer').classList.contains('open') || document.body.classList.contains('setup-open');
 async function syncMic() {
-  if (wakeEnabled()) {
-    try { await openMic(); setStatus(''); } catch (e) { setStatus('Wake word needs the microphone: ' + e.message); }
+  if (wakeEnabled() || settingsOpen()) {
+    try { await openMic(); setStatus(''); } catch (e) { setStatus('Microphone problem: ' + e.message); }
   } else if (!rec) closeMic();
 }
+
+// reopen the mic with new settings (different device, noise suppression, ...)
+async function restartMic() {
+  if (rec) return;
+  closeMic();
+  await syncMic();
+}
+
+let meterPeak = 0;
+function updateMicMeter(d) {
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+  // decibel scale: -60 dB (silence) to -10 dB (loud speech)
+  const db = 20 * Math.log10(Math.sqrt(sum / d.length) + 1e-6);
+  const v = Math.max(0, Math.min(1, (db + 60) / 50));
+  meterPeak = Math.max(v, meterPeak * 0.9);
+  document.querySelectorAll('.mic-meter-bar').forEach((bar) => { bar.style.width = Math.round(meterPeak * 100) + '%'; });
+}
+
+navigator.mediaDevices.addEventListener('devicechange', () => {
+  if (settingsOpen()) fillDevices();
+  restartMic();
+});
 
 function onFrame(d) {
   const id = ++seq;
   recent.push({ seq: id, data: d });
   if (recent.length > 8) recent.shift();
   if (rec) return recordFrame(d);
-  if (!wakeEnabled() || $('drawer').classList.contains('open')) return;
+  if (settingsOpen()) return updateMicMeter(d);
+  if (!wakeEnabled()) return;
   if (state === 'idle') api.wakeFeed(d, id, false);
   else if (settings.bargeIn && (state === 'speaking' || state === 'thinking')) api.wakeFeed(d, id, true);
 }
@@ -182,10 +229,11 @@ function recordFrame(d) {
   level = Math.min(1, level * 0.6 + Math.min(1, rms * 14) * 0.4);
   const now = performance.now();
   if (r.calibrated < 3) { r.noise = r.calibrated ? (r.noise + rms) / 2 : rms; r.calibrated++; return; }
-  const thr = r.followUp ? Math.max(0.035, r.noise * 6) : Math.max(0.012, r.noise * 3);
+  const k = 1.5 - (settings.micSensitivity ?? 0.5); // higher sensitivity = lower threshold
+  const thr = r.followUp ? Math.max(0.035, r.noise * 6) * k : Math.max(0.012, r.noise * 3) * k;
   if (rms > thr) { r.lastLoud = now; if (!r.speechAt) r.speechAt = now; }
   else if (!r.speechAt) r.noise = r.noise * 0.95 + rms * 0.05;
-  if (r.speechAt && now - r.lastLoud > 1100) stopListening();                   // finished talking
+  if (r.speechAt && now - r.lastLoud > (settings.endSilenceMs || 1100)) stopListening(); // finished talking
   else if (!r.speechAt && now - r.startedAt > r.noSpeechMs) stopListening(true); // never said anything
   else if (now - r.startedAt > 25000) stopListening();                          // hard limit
 }
@@ -237,8 +285,16 @@ function toggleListen() {
   else startListening();
 }
 
+const audioPrefs = () => testAudio || settings || {};
+function setSink(ctx) {
+  const id = audioPrefs().speakerId || '';
+  if (ctx.setSinkId && ctx.sinkId !== id) ctx.setSinkId(id).catch(() => {});
+}
+
 function chime() {
+  if (settings?.wakeChime === false) return;
   const ctx = new AudioContext();
+  setSink(ctx);
   [660, 990].forEach((f, i) => {
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = 'sine';
@@ -297,19 +353,25 @@ function speakSystem(clean, gen, done) {
   u.voice = pickVoice() || null;
   u.rate = +settings.rate || 1;
   u.pitch = +settings.pitch || 1;
+  u.volume = Math.min(1, settings.voiceVolume ?? 1);
   u.onstart = () => { if (gen === speakGen) setState('speaking'); };
   u.onboundary = () => { level = Math.min(1, level + 0.35); };
   u.onend = u.onerror = () => done();
   speechSynthesis.speak(u);
 }
 
+let voiceGain = null;
 function output() {
   if (!audioCtx) {
     audioCtx = new AudioContext();
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
-    analyser.connect(audioCtx.destination);
+    voiceGain = audioCtx.createGain();
+    analyser.connect(voiceGain);
+    voiceGain.connect(audioCtx.destination);
   }
+  voiceGain.gain.value = audioPrefs().voiceVolume ?? 1;
+  setSink(audioCtx);
   return audioCtx;
 }
 
@@ -529,6 +591,22 @@ function spotifyUi() {
   $('btnSpotify').textContent = on ? 'Disconnect' : 'Connect';
 }
 
+let previewMicId = null; // mic picked in Settings but not saved yet
+let testAudio = null;    // speaker/volume picked in Settings while pressing Test
+
+async function fillDevices() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const clean = (l) => l.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '');
+  const fill = (sel, kind, current) => {
+    const list = devices.filter((d) => d.kind === kind && d.deviceId !== 'default' && d.deviceId !== 'communications');
+    sel.innerHTML = '<option value="">Windows default</option>' +
+      list.map((d, i) => `<option value="${d.deviceId}">${clean(d.label) || `${kind === 'audioinput' ? 'Microphone' : 'Speaker'} ${i + 1}`}</option>`).join('');
+    sel.value = list.some((d) => d.deviceId === current) ? current : '';
+  };
+  fill($('micSelect'), 'audioinput', previewMicId ?? settings.micId);
+  fill($('speakerSelect'), 'audiooutput', settings.speakerId);
+}
+
 function openSettings() {
   const s = settings;
   for (const el of form.elements) {
@@ -550,23 +628,37 @@ function openSettings() {
   $('saveMsg').textContent = '';
   $('drawer').classList.add('open');
   $('drawer').setAttribute('aria-hidden', 'false');
+  previewMicId = null;
+  fillDevices();
+  syncMic(); // keep the mic on for the level meter
 }
 function closeSettings() {
   $('drawer').classList.remove('open');
   $('drawer').setAttribute('aria-hidden', 'true');
+  const previewed = previewMicId !== null && previewMicId !== settings.micId;
+  previewMicId = null;
+  if (previewed) restartMic(); else syncMic();
 }
+
+$('micSelect').onchange = () => {
+  previewMicId = $('micSelect').value;
+  restartMic();
+};
 
 $('btnSettings').onclick = () => ($('drawer').classList.contains('open') ? closeSettings() : openSettings());
 $('btnCloseSettings').onclick = closeSettings;
 $('providerSelect').onchange = renderProviderFields;
 $('btnAddAlias').onclick = () => aliasRow();
 $('btnQuit').onclick = () => api.quit();
+$('btnRunSetup').onclick = () => { closeSettings(); window.openSetup(); };
 $('ttsEngine').onchange = showEngineFields;
 $('btnTestVoice').onclick = () => {
   const prev = { ...settings };
   ttsOverride = { ttsEngine: form.ttsEngine.value, kokoroVoice: form.kokoroVoice.value, openaiVoice: form.openaiVoice.value,
     openaiTtsKey: form.openaiTtsKey.value, elevenKey: form.elevenKey.value, elevenVoice: form.elevenVoice.value, rate: parseFloat(form.rate.value) };
   settings = { ...settings, ...ttsOverride, voice: $('voiceSelect').value, pitch: form.pitch.value, speakResponses: true };
+  testAudio = { speakerId: $('speakerSelect').value, voiceVolume: parseFloat(form.voiceVolume.value) };
+  setTimeout(() => { testAudio = null; }, 15000);
   stopSpeaking();
   speak(`Good evening, ${form.userName.value || 'sir'}. All systems are online.`);
   settings = prev;
@@ -627,10 +719,13 @@ form.addEventListener('submit', async (e) => {
   next.aliases = [...$('aliases').children]
     .map((r) => ({ phrase: r.children[0].value.trim(), target: r.children[1].value.trim() }))
     .filter((a) => a.phrase && a.target);
+  const micKeys = ['micId', 'echoCancellation', 'noiseSuppression', 'autoGainControl'];
+  const micChanged = micKeys.some((k) => next[k] !== settings[k]);
   const res = await api.saveSettings(next);
   settings = res.settings;
+  previewMicId = null;
   applySettings();
-  syncMic();
+  if (micChanged) restartMic(); else syncMic();
   if (state === 'idle') setState('idle');
   $('saveMsg').textContent = res.hotkeyOk ? 'Saved ✓' : 'Saved, but that hotkey is taken by another app';
   if (res.hotkeyOk) setTimeout(closeSettings, 600);
@@ -663,6 +758,11 @@ function applySettings() {
   applySettings();
   setState('idle');
   syncMic();
+  if (!settings.setupDone) {
+    // setup.js loads after this file, so it may not exist yet
+    if (window.openSetup) window.openSetup();
+    else window.addEventListener('DOMContentLoaded', () => window.openSetup?.());
+  }
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   addMsg('bot', `${greet}, ${settings.userName || 'sir'}. How can I help?`);

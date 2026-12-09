@@ -5,11 +5,14 @@ let worker = null;
 let nextId = 1;
 const waiting = new Map();
 let onStatus = () => {};
+let onProgress = () => {};
+const setProgressHandler = (fn) => { onProgress = fn || (() => {}); };
 
 function startWorker() {
   if (worker) return worker;
   worker = utilityProcess.fork(path.join(__dirname, 'tts-worker.js'), [], { serviceName: 'Jarvis voice', stdio: 'ignore' });
   worker.on('message', (msg) => {
+    if (msg.type === 'progress') { onProgress(msg.data); return; }
     const w = waiting.get(msg.id);
     if (!w) return;
     waiting.delete(msg.id);
@@ -116,4 +119,4 @@ async function synth(settings, text) {
 
 function cancel() { worker?.postMessage({ type: 'cancel', upTo: nextId - 1 }); }
 
-module.exports = { synth, preload, kokoroVoices, cancel, unload, setIdleUnload };
+module.exports = { synth, preload, kokoroVoices, cancel, unload, setIdleUnload, setProgressHandler, isReady: () => kokoroReady };

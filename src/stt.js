@@ -26,7 +26,7 @@ async function unload() {
   try { await old.dispose(); } catch { /* already gone */ }
 }
 
-async function ensure(model, onStatus) {
+async function ensure(model, onStatus, onProgress) {
   if (asr && loadedModel === model) { touch(); return asr; }
   if (loading) return loading;
   loading = (async () => {
@@ -41,6 +41,7 @@ async function ensure(model, onStatus) {
       dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' },
       // without the memory pool Whisper uses ~800 MB less RAM after the first command
       session_options: { enableCpuMemArena: false, enableMemPattern: false },
+      progress_callback: onProgress,
     });
     loadedModel = model;
     onStatus?.('');

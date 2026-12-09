@@ -8,7 +8,10 @@ async function load(cacheDir) {
       const transformers = await import('@huggingface/transformers');
       transformers.env.cacheDir = cacheDir;
       const { KokoroTTS } = await import('kokoro-js');
-      tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'fp32', device: 'cpu' });
+      tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+        dtype: 'fp32', device: 'cpu',
+        progress_callback: (p) => process.parentPort.postMessage({ type: 'progress', data: { status: p.status, file: p.file, loaded: p.loaded, total: p.total } }),
+      });
       return tts;
     })();
     loading.catch(() => { loading = null; });

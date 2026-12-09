@@ -54,10 +54,13 @@
 - “Send a message to Alex on Discord saying I'm on in 5”: Jarvis reads the message back and only sends it after you say yes. Typing needs Discord's window, so it switches there for about 2 seconds and then back.
 
 **Everyday**
+- Choose your microphone (with a live level meter) and speakers, mic sensitivity, noise suppression and the voice volume in Settings.
 - Open or close any app, website or folder. Volume and media keys, timers and reminders, “how's my PC doing”, lock, screenshot.
 - Shut down, restart and sleep always ask first.
 
 ## Install
+
+<p align="center"><img src="docs/screenshot-setup.png" width="300" alt="First-run setup" /></p>
 
 1. Install [Ollama](https://ollama.com) and pull the models:
    ```powershell
@@ -66,7 +69,7 @@
    ```
    The vision model is only needed for “look at my screen”.
 2. Download **Jarvis-Setup.exe** from [Releases](../../releases/latest) and run it. Windows SmartScreen may warn about an unsigned app: click *More info → Run anyway*.
-3. On first launch Jarvis downloads its speech models once (about 400 MB). After that, speech works offline.
+3. On first launch a short setup screen tests your AI model, optionally the vision model, downloads the speech models (about 400 MB, once) and lets you pick your microphone.
 
 Jarvis updates itself: new versions download in the background and install when you quit it.
 

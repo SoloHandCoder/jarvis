@@ -1,6 +1,6 @@
 {
   "name": "jarvis",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Voice assistant for Windows gamers: local AI, wake word, natural voice, Spotify and Discord control",
   "main": "main.js",
   "scripts": {
